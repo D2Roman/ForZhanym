@@ -2,9 +2,19 @@
   "use strict";
 
   // ---------------------------------------------------------------------------
-  // 1. Multilingual "I love you" dataset
+  // 1. Multilingual "I love you" dataset + personal phrase for Ксюша
   // ---------------------------------------------------------------------------
+  const SPECIAL_PHRASE = {
+    text: "Ксюша, я тебя люблю!",
+    prefix: "от ",
+    lang: "@D2Roman",
+    link: "https://t.me/D2Roman",
+    serif: true,
+    special: true,
+  };
+
   const PHRASES = [
+    SPECIAL_PHRASE,
     { text: "Я тебя люблю", lang: "Русский", serif: true },
     { text: "I love you", lang: "English", serif: true },
     { text: "Je t'aime", lang: "Français", serif: true },
@@ -53,8 +63,8 @@
     { text: "मैं तुमसे प्यार करता हूँ", lang: "हिन्दी", serif: false },
     { text: "আমি তোমায় ভালোবাসি", lang: "বাংলা", serif: false },
     { text: "நான் உன்னை காதலிக்கிறேன்", lang: "தமிழ்", serif: false },
-    { text: "நேను నిన్ను ప్రేమిస్తున్నాను", lang: "తెలుగు", serif: false },
-    { text: "मैं تم سے پیار کرتا ہوں", lang: "اردو", serif: false },
+    { text: "నేను నిన్ను ప్రేమిస్తున్నాను", lang: "తెలుగు", serif: false },
+    { text: "میں تم سے پیار کرتا ہوں", lang: "اردو", serif: false },
     { text: "Ég elska þig", lang: "Íslenska", serif: true },
     { text: "Grá agam duit", lang: "Gaeilge", serif: true },
     { text: "Rwy'n dy garu di", lang: "Cymraeg", serif: true },
@@ -72,17 +82,15 @@
     { text: "Би чамд хайртай", lang: "Монгол", serif: true },
   ];
 
-  // Fix Telugu string cleanly
-  PHRASES[48].text = "నేను నిన్ను ప్రేమిస్తున్నాను";
-  PHRASES[49].text = "میں تم سے پیار کرتا ہوں";
-
   // ---------------------------------------------------------------------------
-  // 2. Scene, Camera, Renderer
+  // 2. Scene, Camera, Renderer + Responsive Mobile Sizing
   // ---------------------------------------------------------------------------
   const canvas = document.getElementById("scene");
   const captionEl = document.getElementById("caption");
   const captionPhraseEl = document.getElementById("caption-phrase");
   const captionLangEl = document.getElementById("caption-lang");
+  const secretCenterEl = document.getElementById("secret-center");
+  const hintOverlayEl = document.getElementById("hint-overlay");
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -101,16 +109,28 @@
     0.1,
     100
   );
-  const DEFAULT_CAM_Z = 5.4;
-  camera.position.set(0, 0.08, DEFAULT_CAM_Z);
 
-  // Heart group so we can rotate & pulse the entire cloud cleanly
+  function getDefaultCamZ() {
+    const aspect = window.innerWidth / window.innerHeight;
+    if (aspect < 1.0) {
+      const halfFovRad = THREE.MathUtils.degToRad(camera.fov * 0.5);
+      const neededZ = 2.25 / (aspect * Math.tan(halfFovRad));
+      return THREE.MathUtils.clamp(neededZ, 5.6, 10.5);
+    }
+    return 5.4;
+  }
+
+  let defaultCamZ = getDefaultCamZ();
+  let targetCamZ = defaultCamZ;
+  let savedCamZ = defaultCamZ;
+  camera.position.set(0, 0.08, defaultCamZ);
+
   const heartGroup = new THREE.Group();
-  heartGroup.position.y = 0.12;
+  heartGroup.position.y = window.innerWidth < 600 ? 0.28 : 0.14;
   scene.add(heartGroup);
 
   // ---------------------------------------------------------------------------
-  // 3. Build Texture Atlas of all phrases (1 draw call for all 1,200+ words!)
+  // 3. Build Texture Atlas of all phrases (1 draw call for all 3,000 instances!)
   // ---------------------------------------------------------------------------
   function buildPhraseAtlas(phrases) {
     const cellW = 512;
@@ -133,36 +153,31 @@
       const cx = col * cellW + cellW / 2;
       const cy = row * cellH + cellH / 2;
 
-      const fontFamily = item.serif
-        ? 'italic 500 44px "Cormorant Garamond", Georgia, serif'
-        : '400 38px "Inter", "Noto Sans", sans-serif';
-      ctx.font = fontFamily;
-
-      // Shrink font if phrase is unusually wide
       let fontSize = item.serif ? 44 : 38;
+      const makeFont = (sz) =>
+        item.serif
+          ? `italic 500 ${sz}px "Cormorant Garamond", Georgia, serif`
+          : `400 ${sz}px "Inter", "Noto Sans", sans-serif`;
+
+      ctx.font = makeFont(fontSize);
       let measured = ctx.measureText(item.text).width;
       while (measured > cellW - 44 && fontSize > 20) {
         fontSize -= 2;
-        ctx.font = item.serif
-          ? `italic 500 ${fontSize}px "Cormorant Garamond", Georgia, serif`
-          : `400 ${fontSize}px "Inter", "Noto Sans", sans-serif`;
+        ctx.font = makeFont(fontSize);
         measured = ctx.measureText(item.text).width;
       }
 
-      // Soft outer glow baked into white alpha texture
       ctx.save();
-      ctx.shadowColor = "rgba(255, 255, 255, 0.75)";
+      ctx.shadowColor = "rgba(255, 255, 255, 0.78)";
       ctx.shadowBlur = 10;
       ctx.fillStyle = "#ffffff";
       ctx.fillText(item.text, cx, cy);
       ctx.restore();
 
-      // Crisp core pass
       ctx.fillStyle = "#ffffff";
       ctx.fillText(item.text, cx, cy);
 
       const u = col / cols;
-      // Flip V for WebGL canvas texture coordinates
       const v = 1 - (row + 1) / rows;
       const uw = 1 / cols;
       const vh = 1 / rows;
@@ -186,8 +201,6 @@
 
   // ---------------------------------------------------------------------------
   // 4. 3D Volumetric Heart Sampling
-  //    Implicit surface: (x^2 + 9/4 y^2 + z^2 - 1)^3 - x^2 z^3 - 9/80 y^2 z^3 <= 0
-  //    Here X = left/right, Z = vertical, Y = depth. We map Z -> Y (up) and Y -> Z (depth).
   // ---------------------------------------------------------------------------
   function heartImplicit(x, y, z) {
     const a = x * x + 2.25 * y * y + z * z - 1.0;
@@ -202,15 +215,13 @@
     while (points.length < count && attempts < maxAttempts) {
       attempts++;
       const x = (Math.random() * 2 - 1) * 1.25;
-      const y = (Math.random() * 2 - 1) * 0.85; // depth
-      const z = Math.random() * 2.4 - 1.1; // vertical
+      const y = (Math.random() * 2 - 1) * 0.85;
+      const z = Math.random() * 2.4 - 1.1;
 
       const val = heartImplicit(x, y, z);
       if (val <= 0) {
-        // Bias toward outer shell (~68% shell, ~32% interior) for a crisp 3D silhouette
         const isShell = val > -0.16;
         if (isShell || Math.random() < 0.34) {
-          // Scale to world units
           points.push({
             target: new THREE.Vector3(x * 1.52, z * 1.48 - 0.08, y * 1.52),
             depthFactor: THREE.MathUtils.clamp((y + 0.75) / 1.5, 0, 1),
@@ -229,8 +240,8 @@
   let atlasData = null;
   let instancedMesh = null;
   let instances = [];
+  let specialIndices = [];
 
-  // Rich, vibrant multi-shade palette: deep ruby, scarlet, crimson, coral, magenta, hot-pink, rose-gold & blush
   const PALETTE = [
     new THREE.Color("#8a0624"),
     new THREE.Color("#b30c34"),
@@ -265,19 +276,29 @@
     const aPhase = new Float32Array(count);
 
     instances = [];
+    specialIndices = [];
 
     for (let i = 0; i < count; i++) {
       const p = sampled[i];
-      const phraseIdx = i % atlasData.metadata.length;
-      const meta = atlasData.metadata[phraseIdx];
+      let phraseIdx;
+      if (p.isShell && i % 160 === 0) {
+        phraseIdx = 0;
+      } else {
+        phraseIdx = 1 + (i % (atlasData.metadata.length - 1));
+      }
 
-      // Dispersed horizontal streak start position for the scatter-to-assemble intro
+      const meta = atlasData.metadata[phraseIdx];
+      if (meta.special) {
+        specialIndices.push(i);
+      }
+
+      // Outer dispersed ring so when scattered (uAssemble -> 0), words frame the center edges
       const spreadAngle = Math.random() * Math.PI * 2;
-      const spreadRadius = 3.2 + Math.random() * 5.2;
+      const spreadRadius = 3.4 + Math.random() * 5.0;
       const startPos = new THREE.Vector3(
-        Math.cos(spreadAngle) * spreadRadius * 1.45,
-        (Math.random() - 0.5) * 4.5,
-        Math.sin(spreadAngle) * spreadRadius * 0.9 + (Math.random() - 0.5) * 3.0
+        Math.cos(spreadAngle) * spreadRadius * 1.35,
+        Math.sin(spreadAngle) * spreadRadius * 0.95 + (Math.random() - 0.5) * 1.6,
+        (Math.random() - 0.5) * 3.5 - 0.8
       );
 
       aTarget[i * 3] = p.target.x;
@@ -293,29 +314,35 @@
       aUvRect[i * 4 + 2] = meta.uvRect.z;
       aUvRect[i * 4 + 3] = meta.uvRect.w;
 
-      // Richly varied color shades across the heart with subtle depth weighting
-      const baseColor =
-        PALETTE[
+      let baseColor;
+      if (meta.special) {
+        baseColor = new THREE.Color("#ffe599");
+      } else {
+        baseColor = PALETTE[
           Math.min(
             PALETTE.length - 1,
             Math.floor((p.depthFactor * 0.35 + Math.random() * 0.72) * PALETTE.length)
           )
         ].clone();
-      baseColor.offsetHSL(
-        (Math.random() - 0.5) * 0.04,
-        (Math.random() - 0.5) * 0.1,
-        (Math.random() - 0.5) * 0.08
-      );
+        baseColor.offsetHSL(
+          (Math.random() - 0.5) * 0.04,
+          (Math.random() - 0.5) * 0.1,
+          (Math.random() - 0.5) * 0.08
+        );
+      }
+
       aColor[i * 3] = baseColor.r;
       aColor[i * 3 + 1] = baseColor.g;
       aColor[i * 3 + 2] = baseColor.b;
 
-      const baseH = 0.075 + Math.random() * 0.058;
+      const baseH = meta.special ? 0.11 : 0.075 + Math.random() * 0.058;
       const baseW = baseH * meta.aspect;
       aSize[i * 2] = baseW;
       aSize[i * 2 + 1] = baseH;
 
-      aOpacity[i] = 0.42 + p.depthFactor * 0.44 + (p.isShell ? 0.14 : 0);
+      aOpacity[i] = meta.special
+        ? 0.92
+        : 0.42 + p.depthFactor * 0.44 + (p.isShell ? 0.14 : 0);
       aHighlight[i] = 0.0;
       aPhase[i] = Math.random() * Math.PI * 2;
 
@@ -326,7 +353,6 @@
         start: startPos,
         width: baseW,
         height: baseH,
-        highlight: 0,
       });
     }
 
@@ -368,32 +394,29 @@
         varying float vHighlight;
 
         void main() {
-          // Staggered smooth assembly curve
-          float delay = fract(aPhase * 0.37) * 0.25;
+          float delay = fract(aPhase * 0.37) * 0.22;
           float t = clamp((uAssemble - delay) / (1.0 - delay), 0.0, 1.0);
-          float ease = 1.0 - pow(1.0 - t, 3.0);
+          float ease = t * t * (3.0 - 2.0 * t);
 
           vec3 pos = mix(aStart, aTarget * uBeat, ease);
-
-          // Subtle organic floating drift
-          pos.y += sin(uTime * 0.9 + aPhase) * 0.008 * ease;
-          pos.x += cos(uTime * 0.7 + aPhase * 1.3) * 0.006 * ease;
+          pos.y += sin(uTime * 0.9 + aPhase) * 0.012;
+          pos.x += cos(uTime * 0.7 + aPhase * 1.3) * 0.008;
 
           vec4 mvCenter = modelViewMatrix * vec4(pos, 1.0);
 
-          // Billboarded quad in view space (always horizontal & readable)
           float scaleBoost = 1.0 + aHighlight * 0.26;
           mvCenter.xy += position.xy * aSize * scaleBoost;
 
-          // Depth-based brightness cue in camera space
-          float depthCue = clamp(smoothstep(-7.5, -2.8, mvCenter.z), 0.28, 1.0);
+          float depthCue = clamp(smoothstep(-9.5, -2.6, mvCenter.z), 0.3, 1.0);
 
           vUv = vec2(
             aUvRect.x + uv.x * aUvRect.z,
             aUvRect.y + uv.y * aUvRect.w
           );
           vColor = mix(aColor, vec3(1.0, 0.96, 0.98), aHighlight * 0.92);
-          vOpacity = mix(aOpacity * depthCue, 1.0, aHighlight);
+          // Gently soften scattered words when zoomed in
+          float scatterFade = mix(0.45, 1.0, ease);
+          vOpacity = mix(aOpacity * depthCue * scatterFade, 1.0, aHighlight);
           vHighlight = aHighlight;
 
           gl_Position = projectionMatrix * mvCenter;
@@ -490,38 +513,60 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 7. Interaction: Hover Highlight + Drag Orbit + Zoom + Idle Showcase
+  // 7. Interaction: Hover, Drag, Zoom, 5s Random Cycle, Double-Tap Scatter Reveal
   // ---------------------------------------------------------------------------
   const pointerNDC = new THREE.Vector2(-999, -999);
   let isPointerInside = false;
   let isDragging = false;
   let dragStartX = 0;
   let dragStartY = 0;
+  let downX = 0;
+  let downY = 0;
+  let lastTapTime = 0;
+  let lastTapX = 0;
+  let lastTapY = 0;
   let targetRotY = 0;
   let targetRotX = 0;
-  let targetCamZ = DEFAULT_CAM_Z;
 
   let hoveredIndex = -1;
   let activeIndex = -1;
-  let autoCycleIndex = 0;
   let lastAutoSwitch = 0;
-  let lastUserInteraction = 0;
+  let hasShownInitialSpecial = false;
+  let isSecretMode = false;
+  let introComplete = false;
+  let currentDisplayedText = "";
 
   const tempWorld = new THREE.Vector3();
   const tempNDC = new THREE.Vector3();
 
   function updateCaption(phraseObj) {
-    if (!phraseObj) {
+    if (!phraseObj || isSecretMode) {
       captionEl.classList.remove("visible");
       return;
     }
-    if (captionPhraseEl.textContent !== phraseObj.text) {
+    if (currentDisplayedText !== phraseObj.text) {
+      currentDisplayedText = phraseObj.text;
       captionEl.classList.remove("visible");
-      // Brief fade-swap
       requestAnimationFrame(() => {
+        if (isSecretMode) return;
         captionPhraseEl.textContent = phraseObj.text;
         captionPhraseEl.style.fontStyle = phraseObj.serif ? "italic" : "normal";
-        captionLangEl.textContent = phraseObj.lang;
+
+        captionLangEl.textContent = "";
+        if (phraseObj.link) {
+          if (phraseObj.prefix) {
+            captionLangEl.appendChild(document.createTextNode(phraseObj.prefix));
+          }
+          const link = document.createElement("a");
+          link.className = "caption-link";
+          link.href = phraseObj.link;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = phraseObj.lang;
+          captionLangEl.appendChild(link);
+        } else {
+          captionLangEl.textContent = phraseObj.lang;
+        }
         captionEl.classList.add("visible");
       });
     } else if (!captionEl.classList.contains("visible")) {
@@ -529,8 +574,32 @@
     }
   }
 
+  function toggleSecretMode() {
+    isSecretMode = !isSecretMode;
+    if (isSecretMode) {
+      savedCamZ = targetCamZ;
+      targetCamZ = window.innerWidth < 600 ? 4.2 : 3.0;
+      captionEl.classList.remove("visible");
+      hintOverlayEl.classList.remove("visible");
+      secretCenterEl.classList.add("visible");
+      secretCenterEl.setAttribute("aria-hidden", "false");
+    } else {
+      targetCamZ = savedCamZ || defaultCamZ;
+      secretCenterEl.classList.remove("visible");
+      secretCenterEl.setAttribute("aria-hidden", "true");
+      hintOverlayEl.classList.add("visible");
+      lastAutoSwitch = performance.now();
+    }
+  }
+
   function findHoveredPhrase() {
-    if (!isPointerInside || isDragging || !instancedMesh || assembleProgress < 0.85) {
+    if (
+      !isPointerInside ||
+      isDragging ||
+      isSecretMode ||
+      !instancedMesh ||
+      assembleProgress < 0.85
+    ) {
       return -1;
     }
 
@@ -539,7 +608,7 @@
     const tanHalfFov = Math.tan(halfFovRad);
 
     let bestIndex = -1;
-    let bestZ = -Infinity; // closest to camera in view space (larger z = closer, since z is negative)
+    let bestZ = -Infinity;
 
     heartGroup.updateMatrixWorld();
 
@@ -548,12 +617,10 @@
       tempWorld.copy(inst.target).multiplyScalar(currentBeat);
       tempWorld.applyMatrix4(heartGroup.matrixWorld);
 
-      // View-space position
       tempNDC.copy(tempWorld).applyMatrix4(camera.matrixWorldInverse);
       const viewZ = tempNDC.z;
-      if (viewZ >= -0.4) continue; // behind camera
+      if (viewZ >= -0.4) continue;
 
-      // Approximate half-extents in NDC
       const dist = -viewZ;
       const ndcHalfH = (inst.height * 0.65) / (dist * tanHalfFov);
       const ndcHalfW = (inst.width * 0.52) / (dist * tanHalfFov * aspect);
@@ -574,11 +641,45 @@
     return bestIndex;
   }
 
+  function pickRandomFrontIndex() {
+    if (!instances.length) return -1;
+    heartGroup.updateMatrixWorld();
+
+    const frontCandidates = [];
+    for (let tries = 0; tries < 60; tries++) {
+      const idx = Math.floor(Math.random() * instances.length);
+      tempWorld.copy(instances[idx].target).applyMatrix4(heartGroup.matrixWorld);
+      if (tempWorld.z > 0.3) {
+        frontCandidates.push(idx);
+      }
+    }
+    if (frontCandidates.length > 0) {
+      return frontCandidates[Math.floor(Math.random() * frontCandidates.length)];
+    }
+    return Math.floor(Math.random() * instances.length);
+  }
+
+  function pickBestSpecialIndex() {
+    if (!specialIndices.length) return pickRandomFrontIndex();
+    heartGroup.updateMatrixWorld();
+    let best = specialIndices[0];
+    let maxZ = -Infinity;
+    for (const idx of specialIndices) {
+      tempWorld.copy(instances[idx].target).applyMatrix4(heartGroup.matrixWorld);
+      if (tempWorld.z > maxZ) {
+        maxZ = tempWorld.z;
+        best = idx;
+      }
+    }
+    return best;
+  }
+
   canvas.addEventListener("pointermove", (e) => {
-    isPointerInside = true;
-    pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
-    pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
-    lastUserInteraction = performance.now();
+    if (e.pointerType === "mouse") {
+      isPointerInside = true;
+      pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+      pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    }
 
     if (isDragging) {
       const dx = e.clientX - dragStartX;
@@ -594,13 +695,29 @@
     isDragging = true;
     dragStartX = e.clientX;
     dragStartY = e.clientY;
+    downX = e.clientX;
+    downY = e.clientY;
     canvas.classList.add("is-dragging");
-    lastUserInteraction = performance.now();
   });
 
-  window.addEventListener("pointerup", () => {
+  window.addEventListener("pointerup", (e) => {
+    if (!isDragging) return;
     isDragging = false;
     canvas.classList.remove("is-dragging");
+
+    const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
+    if (moved < 10 && e.target === canvas && introComplete) {
+      const now = performance.now();
+      const tapDist = Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY);
+      if (now - lastTapTime < 360 && tapDist < 42) {
+        lastTapTime = 0;
+        toggleSecretMode();
+      } else {
+        lastTapTime = now;
+        lastTapX = e.clientX;
+        lastTapY = e.clientY;
+      }
+    }
   });
 
   canvas.addEventListener("pointerleave", () => {
@@ -613,10 +730,43 @@
     "wheel",
     (e) => {
       e.preventDefault();
-      targetCamZ = THREE.MathUtils.clamp(targetCamZ + e.deltaY * 0.003, 2.2, 8.0);
-      lastUserInteraction = performance.now();
+      if (isSecretMode) return;
+      targetCamZ = THREE.MathUtils.clamp(targetCamZ + e.deltaY * 0.003, 2.5, 11.5);
     },
     { passive: false }
+  );
+
+  let lastPinchDist = 0;
+  canvas.addEventListener(
+    "touchstart",
+    (e) => {
+      if (e.touches.length === 2) {
+        isDragging = false;
+        lastPinchDist = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY
+        );
+      }
+    },
+    { passive: true }
+  );
+
+  canvas.addEventListener(
+    "touchmove",
+    (e) => {
+      if (e.touches.length === 2 && !isSecretMode) {
+        const dist = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY
+        );
+        if (lastPinchDist > 0) {
+          const delta = lastPinchDist - dist;
+          targetCamZ = THREE.MathUtils.clamp(targetCamZ + delta * 0.015, 2.5, 11.5);
+        }
+        lastPinchDist = dist;
+      }
+    },
+    { passive: true }
   );
 
   // ---------------------------------------------------------------------------
@@ -626,6 +776,14 @@
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
+
+    const prevDefault = defaultCamZ;
+    defaultCamZ = getDefaultCamZ();
+    if (!isSecretMode && Math.abs(targetCamZ - prevDefault) < 0.4) {
+      targetCamZ = defaultCamZ;
+    }
+    heartGroup.position.y = window.innerWidth < 600 ? 0.28 : 0.14;
+
     if (particleMat) {
       particleMat.uniforms.uPixelRatio.value = renderer.getPixelRatio();
     }
@@ -640,16 +798,13 @@
   let startTime = performance.now();
 
   async function init() {
-    // Wait briefly for Google Fonts so canvas atlas renders with Cormorant Garamond
     if (document.fonts && document.fonts.ready) {
       try {
         await Promise.race([
           document.fonts.ready,
           new Promise((resolve) => setTimeout(resolve, 1400)),
         ]);
-      } catch (_) {
-        // Fallback fonts still work cleanly
-      }
+      } catch (_) {}
     }
 
     createHeartCloud();
@@ -665,10 +820,19 @@
     const now = performance.now();
     const elapsed = (now - startTime) * 0.001;
 
-    // Scatter-to-assemble over first ~2.6 seconds
-    assembleProgress = Math.min(1.0, elapsed / 2.6);
+    if (!introComplete) {
+      assembleProgress = Math.min(1.0, elapsed / 2.6);
+      if (assembleProgress >= 1.0) {
+        introComplete = true;
+        if (!isSecretMode) {
+          hintOverlayEl.classList.add("visible");
+        }
+      }
+    } else {
+      const assembleGoal = isSecretMode ? 0.0 : 1.0;
+      assembleProgress += (assembleGoal - assembleProgress) * 0.042;
+    }
 
-    // Subtle organic heartbeat pulse
     const beatWave = Math.sin(elapsed * 2.1) * 0.5 + 0.5;
     currentBeat = 1.0 + Math.pow(beatWave, 4.0) * 0.022;
 
@@ -683,45 +847,36 @@
       particleMat.uniforms.uTime.value = elapsed;
     }
 
-    // Smooth continuous rotation when not dragging
     if (!isDragging) {
-      targetRotY += 0.0032;
+      targetRotY += isSecretMode ? 0.0012 : 0.0032;
     }
     heartGroup.rotation.y += (targetRotY - heartGroup.rotation.y) * 0.08;
     heartGroup.rotation.x += (targetRotX - heartGroup.rotation.x) * 0.08;
-    camera.position.z += (targetCamZ - camera.position.z) * 0.08;
 
-    // Hover detection
+    const camLerp = isSecretMode ? 0.045 : 0.06;
+    camera.position.z += (targetCamZ - camera.position.z) * camLerp;
+
     hoveredIndex = findHoveredPhrase();
     canvas.classList.toggle("is-hovering", hoveredIndex !== -1);
 
-    // If user is hovering a phrase, highlight it; otherwise gently cycle featured phrases
-    if (hoveredIndex !== -1) {
+    if (isSecretMode) {
+      activeIndex = -1;
+    } else if (hoveredIndex !== -1) {
       activeIndex = hoveredIndex;
       updateCaption(instances[activeIndex].phrase);
     } else if (assembleProgress >= 0.85) {
-      const idleFor = now - lastUserInteraction;
-      if (now - lastAutoSwitch > 3200 || activeIndex === -1) {
+      if (!hasShownInitialSpecial) {
+        hasShownInitialSpecial = true;
         lastAutoSwitch = now;
-        // Pick a front-facing phrase so the highlight is clearly visible
-        let chosen = (autoCycleIndex * 17) % instances.length;
-        for (let tries = 0; tries < 25; tries++) {
-          const candidate = (autoCycleIndex * 17 + tries * 31) % instances.length;
-          tempWorld.copy(instances[candidate].target).applyMatrix4(heartGroup.matrixWorld);
-          if (tempWorld.z > 0.35) {
-            chosen = candidate;
-            break;
-          }
-        }
-        autoCycleIndex++;
-        activeIndex = chosen;
-        if (idleFor > 600 || !captionEl.classList.contains("visible")) {
-          updateCaption(instances[activeIndex].phrase);
-        }
+        activeIndex = pickBestSpecialIndex();
+        updateCaption(instances[activeIndex].phrase);
+      } else if (now - lastAutoSwitch > 1000) {
+        lastAutoSwitch = now;
+        activeIndex = pickRandomFrontIndex();
+        updateCaption(instances[activeIndex].phrase);
       }
     }
 
-    // Smoothly animate per-instance highlight attribute
     if (instancedMesh) {
       const attr = instancedMesh.geometry.getAttribute("aHighlight");
       const arr = attr.array;

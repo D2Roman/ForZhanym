@@ -3,7 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>I Love You — 3D Multilingual Heart</title>
+  <title>Для Ксюши ❤️</title>
+  <meta name="description" content="Ксюша, я тебя люблю!" />
+  <meta property="og:title" content="Для Ксюши ❤️" />
+  <meta property="og:description" content="Ксюша, я тебя люблю!" />
+  <meta property="og:type" content="website" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
@@ -16,9 +20,21 @@
   <div class="bg-glow" aria-hidden="true"></div>
   <canvas id="scene"></canvas>
 
+  <!-- Bottom centered two-line caption -->
   <div class="caption-overlay" id="caption" aria-live="polite">
     <div class="caption-phrase" id="caption-phrase"></div>
     <div class="caption-lang" id="caption-lang"></div>
+  </div>
+
+  <!-- Subtle bottom hint for the double-tap Easter egg -->
+  <div class="hint-overlay" id="hint-overlay" aria-hidden="true">нажми дважды на сердце</div>
+
+  <!-- Centered warm-yellow inscription revealed on double tap / double click -->
+  <div class="secret-center" id="secret-center" aria-hidden="true">
+    <div class="secret-phrase">Ксюша, я тебя люблю!</div>
+    <div class="secret-sub">
+      от <a class="caption-link" href="https://t.me/D2Roman" target="_blank" rel="noopener noreferrer">@D2Roman</a>
+    </div>
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
